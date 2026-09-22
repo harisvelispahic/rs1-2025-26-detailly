@@ -1,0 +1,9 @@
+**/bin/
+**/obj/
+**/Logs/
+**/.vs/
+**/*.user
+**/*.lscache
+**/.env
+*.log
+Detailly.Tests/

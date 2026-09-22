@@ -41,3 +41,6 @@ __screenshots__/
 # System files
 .DS_Store
 Thumbs.db
+
+# Runtime config generated from the repo-root .env (scripts/generate-env.mjs)
+/public/env.js

@@ -1,4 +1,5 @@
 ﻿using Detailly.API;
+using Detailly.API.Configuration;
 using Detailly.API.Middleware;
 using Detailly.Application;
 using Detailly.Application.Common.Exceptions;
@@ -22,18 +23,26 @@ public partial class Program
         {
             Log.Information("Starting Detailly API...");
 
+            // Secrets from the repo-root .env (local runs only; compose injects them in Docker).
+            // Must run before CreateBuilder so the environment-variable provider sees them.
+            DotEnvConfiguration.Load();
+
             //
             // 1) Standard builder (includes appsettings.json, appsettings.{ENV}.json,
             //    environment variables, user-secrets (Dev), and command-line args)
             //
             var builder = WebApplication.CreateBuilder(args);
 
+            var allowedOrigins = builder.Configuration
+                .GetSection("Cors:AllowedOrigins")
+                .Get<string[]>() ?? [];
+
             builder.Services.AddCors(options =>
             {
                 options.AddPolicy("FrontendPolicy", policy =>
                 {
                     policy
-                        .WithOrigins("http://localhost:4200")
+                        .WithOrigins(allowedOrigins)
                         .AllowAnyHeader()
                         .AllowAnyMethod()
                         .AllowCredentials();

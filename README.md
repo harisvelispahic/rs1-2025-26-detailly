@@ -41,6 +41,68 @@ SharedModule   → Reusable UI components, Material setup, pipes, services
 
 ---
 
+## Running the project
+
+### Configuration
+
+| File | Tracked | Holds |
+| --- | --- | --- |
+| `Detailly.Backend/Detailly.API/appsettings.json` | yes | Application behaviour only (Serilog, CORS, OAuth return hosts, pricing rules) |
+| `Detailly.Backend/Detailly.API/appsettings.Development.json` | yes | Development logging levels only |
+| `.env` (repo root) | **no** | Everything infrastructural: connection strings, JWT settings, API keys, frontend runtime config — copy from `.env.example` |
+
+The same `.env` drives every way of running the app:
+
+- **Docker** — `docker compose` injects the values into the containers.
+- **API locally** (`dotnet run` / Visual Studio) — DotNetEnv loads `.env` on startup (`Configuration/DotEnvConfiguration.cs`).
+- **Frontend locally** (`npm start`) — a `prestart` script writes `public/env.js` from `.env`.
+
+The frontend has no build-time environment files: `src/environments/environment.ts` reads `window.__env`, which `env.js` sets before the app loads. Changing the API URL or keys never requires a rebuild.
+
+### Option A — everything in Docker
+
+```bash
+cp .env.example .env          # then fill in the secrets
+docker compose up --build
+```
+
+| Service | URL |
+| --- | --- |
+| Web | http://localhost:4200 |
+| API + Swagger | http://localhost:5177/swagger |
+| SQL Server | `localhost,1436` (user `sa`, password `MSSQL_SA_PASSWORD`) |
+
+Startup order is enforced by Docker healthchecks: SQL Server (`sqlcmd`) → API (port 8080 accepting connections — it only opens after migrations and seeding) → web. On first start the API applies migrations and seeds development data.
+
+SQL Server applies `MSSQL_SA_PASSWORD` only when its volume is first created. After changing the password, run `docker compose down -v` (deletes the Docker database; it is re-seeded on the next start).
+
+Ports 5177 and 4200 are fixed — stop a locally running API / `ng serve` first. Google OAuth needs `http://localhost:5177/auth/external/google/callback` registered as an authorized redirect URI in the Google Cloud console.
+
+### Option B — run locally
+
+```bash
+# API — https://localhost:7260 (Swagger at /swagger)
+dotnet run --project Detailly.Backend/Detailly.API
+
+# Frontend — http://localhost:4200
+cd Detailly.Frontend && npm install && npm start
+```
+
+Start the database first with `docker compose up -d detailly-sqlserver`. A local API reaches it through the `ConnectionStrings__Main` line at the bottom of `.env` (`localhost,1436`); everything else it reads from the same `.env` values the containers use.
+
+### Stripe webhooks
+
+Payments are confirmed by Stripe webhooks, which must be forwarded to the API with the [Stripe CLI](https://docs.stripe.com/stripe-cli) whenever the project runs:
+
+```bash
+stripe listen --forward-to http://localhost:5177/api/webhooks/stripe     # Docker
+stripe listen --forward-to https://localhost:7260/api/webhooks/stripe    # local API
+```
+
+Put the `whsec_...` secret it prints into `STRIPE_WEBHOOK_SECRET` in `.env` (it stays the same between runs), then restart the API.
+
+---
+
 ## Features
 
 ### Booking System

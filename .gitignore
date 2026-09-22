@@ -541,7 +541,6 @@ http-client.private.env.json
 .idea/.cache/.Apifox_Helper
 .idea/ApifoxUploaderProjectSetting.xml
 
-appsettings.Development.json
 .claude/
 
 # C# Dev Kit update - cache files ignored

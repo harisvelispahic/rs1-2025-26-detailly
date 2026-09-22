@@ -1,0 +1,116 @@
+# Detailly — local development stack. Run from the repo root.
+#
+#   docker compose up --build
+#       → everything: SQL Server, API (http://localhost:5177/swagger), web (http://localhost:4200)
+#
+#   docker compose up detailly-sqlserver
+#       → database only; run the API (dotnet run / Visual Studio) and web (npm start) locally.
+#         Point the local API at it with the ConnectionStrings__Main line in .env.
+#
+# All secrets come from `.env` (copy `.env.example` → `.env`). Nothing secret is hardcoded here.
+# Ports 5177 (API) and 4200 (web) are fixed on purpose: CORS origins, OAuth return hosts
+# (appsettings.Development.json) and the Google OAuth redirect URI are registered against them.
+
+name: detailly
+
+services:
+  detailly-sqlserver:
+    image: mcr.microsoft.com/mssql/server:2022-CU14-ubuntu-22.04
+    container_name: detailly-sqlserver
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_SA_PASSWORD: ${MSSQL_SA_PASSWORD:?MSSQL_SA_PASSWORD is not set - copy .env.example to .env}
+    ports:
+      - "${SQLSERVER_HOST_PORT:-1436}:1433"
+    volumes:
+      - sqlserver_data:/var/opt/mssql
+    networks:
+      - detailly-network
+    healthcheck:
+      # CU14+ images ship mssql-tools18; -C trusts the server's self-signed certificate
+      test:
+        [
+          "CMD-SHELL",
+          '/opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P "$$MSSQL_SA_PASSWORD" -C -Q ''SELECT 1'' -b -o /dev/null || exit 1',
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+
+  detailly-api:
+    build:
+      context: ./Detailly.Backend
+      dockerfile: Detailly.API/Dockerfile
+    image: detailly-api:dev
+    container_name: detailly-api
+    environment:
+      # Development = Swagger UI + dev data seeding on startup (local-dev stack)
+      ASPNETCORE_ENVIRONMENT: Development
+      # Same mapping DotEnvConfiguration.cs applies for local runs — keep the two in step
+      ConnectionStrings__Main: ${CONNECTION_STRING:?CONNECTION_STRING is not set}
+      Jwt__Key: ${JWT_KEY:?JWT_KEY is not set}
+      Jwt__Issuer: ${JWT_ISSUER:?JWT_ISSUER is not set}
+      Jwt__Audience: ${JWT_AUDIENCE:?JWT_AUDIENCE is not set}
+      Jwt__AccessTokenMinutes: ${JWT_ACCESS_TOKEN_MINUTES:-20}
+      Jwt__RefreshTokenDays: ${JWT_REFRESH_TOKEN_DAYS:-14}
+      Stripe__SecretKey: ${STRIPE_SECRET_KEY}
+      Stripe__WebhookSecret: ${STRIPE_WEBHOOK_SECRET}
+      Authentication__Google__ClientId: ${GOOGLE_CLIENT_ID}
+      Authentication__Google__ClientSecret: ${GOOGLE_CLIENT_SECRET}
+      OpenRouteService__ApiKey: ${ORS_API_KEY}
+      Cloudinary__CloudName: ${CLOUDINARY_CLOUD_NAME}
+      Cloudinary__ApiKey: ${CLOUDINARY_API_KEY}
+      Cloudinary__ApiSecret: ${CLOUDINARY_API_SECRET}
+      Sentry__Dsn: ${SENTRY_DSN_API}
+    ports:
+      - "5177:8080"
+    volumes:
+      - api_logs:/app/Logs
+    networks:
+      - detailly-network
+    depends_on:
+      detailly-sqlserver:
+        condition: service_healthy
+    healthcheck:
+      # Pure Docker check, no app endpoint: is Kestrel accepting connections on 8080?
+      # Uses bash's built-in /dev/tcp (the aspnet image has no curl/wget). Program.cs only starts
+      # listening after migrations + seeding finish, so "port open" also means "database ready".
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8080"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 60s
+
+  detailly-web:
+    build:
+      context: ./Detailly.Frontend
+    image: detailly-web:dev
+    container_name: detailly-web
+    environment:
+      # The browser calls the API, not this container — so this is the host-published API URL
+      WEB_API_URL: http://localhost:5177
+      STRIPE_PUBLISHABLE_KEY: ${STRIPE_PUBLISHABLE_KEY}
+      SENTRY_DSN_WEB: ${SENTRY_DSN_WEB}
+      WEB_SENTRY_ENVIRONMENT: ${WEB_SENTRY_ENVIRONMENT:-development}
+    ports:
+      - "4200:80"
+    networks:
+      - detailly-network
+    depends_on:
+      detailly-api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1/"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+
+volumes:
+  sqlserver_data:
+  api_logs:
+
+networks:
+  detailly-network:
+    driver: bridge
